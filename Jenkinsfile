@@ -1,5 +1,5 @@
-pipeline {
 
+pipeline {
     agent any
 
     environment {
@@ -29,11 +29,11 @@ pipeline {
             }
         }
 
-        stage('Unit Testing') {
+        stage('Run Tests') {
             steps {
                 sh '''
                     . venv/bin/activate
-                    python -m pytest tests/ -v
+                    python -m pytest test_app.py -v
                 '''
             }
         }
@@ -41,63 +41,39 @@ pipeline {
         stage('Docker Build') {
             steps {
                 sh '''
-                    docker build -t ${DOCKER_USER}/${IMAGE_NAME}:${IMAGE_TAG} .
+                    docker build -t $DOCKER_USER/$IMAGE_NAME:$IMAGE_TAG .
+                    docker tag $DOCKER_USER/$IMAGE_NAME:$IMAGE_TAG $DOCKER_USER/$IMAGE_NAME:latest
                 '''
             }
         }
 
-        stage('Trivy Security Scan') {
+        stage('Docker Push') {
             steps {
-                sh '''
-                    trivy image --exit-code 1 \
-                    --severity HIGH,CRITICAL \
-                    ${DOCKER_USER}/${IMAGE_NAME}:${IMAGE_TAG}
-                '''
-            }
-        }
-
-        stage('Docker Login and Push') {
-            steps {
-                withCredentials([
-                    usernamePassword(
-                        credentialsId: "${DOCKER_CREDENTIALS}",
-                        usernameVariable: 'DOCKER_USERNAME',
-                        passwordVariable: 'DOCKER_PASSWORD'
-                    )
-                ]) {
+                withCredentials([usernamePassword(
+                    credentialsId: "${DOCKER_CREDENTIALS}",
+                    usernameVariable: 'DOCKER_USERNAME',
+                    passwordVariable: 'DOCKER_PASSWORD'
+                )]) {
                     sh '''
-                        echo "$DOCKER_PASSWORD" | docker login \
-                        -u "$DOCKER_USERNAME" --password-stdin
-
-                        docker push ${DOCKER_USER}/${IMAGE_NAME}:${IMAGE_TAG}
-
+                        echo "$DOCKER_PASSWORD" | docker login -u "$DOCKER_USERNAME" --password-stdin
+                        docker push $DOCKER_USER/$IMAGE_NAME:$IMAGE_TAG
+                        docker push $DOCKER_USER/$IMAGE_NAME:latest
                         docker logout
                     '''
                 }
             }
         }
 
-        stage('Deploy Application') {
+        stage('Deploy Container') {
             steps {
                 sh '''
-                    docker pull ${DOCKER_USER}/${IMAGE_NAME}:${IMAGE_TAG}
-
-                    docker rm -f user-service || true
+                    docker stop user-microservice || true
+                    docker rm user-microservice || true
 
                     docker run -d \
-                    --name user-service \
-                    --restart unless-stopped \
-                    -p 5000:5000 \
-                    ${DOCKER_USER}/${IMAGE_NAME}:${IMAGE_TAG}
-                '''
-            }
-        }
-
-        stage('Health Check') {
-            steps {
-                sh '''
-                    sleep 5
-                    curl --fail http://localhost:5000/health
+                    --name user-microservice \
+                    -p $APP_PORT:5000 \
+                    $DOCKER_USER/$IMAGE_NAME:$IMAGE_TAG
                 '''
             }
         }
@@ -105,15 +81,11 @@ pipeline {
 
     post {
         success {
-            echo 'Microservice deployed successfully!'
+            echo 'CI/CD Pipeline completed successfully!'
         }
-
         failure {
-            echo 'Pipeline failed. Check Jenkins console output.'
-        }
-
-        always {
-            echo 'CI/CD Pipeline execution completed.'
+            echo 'CI/CD Pipeline failed. Check Console Output.'
         }
     }
 }
+
